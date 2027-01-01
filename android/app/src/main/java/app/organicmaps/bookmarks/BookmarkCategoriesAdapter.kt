@@ -11,11 +11,13 @@ import app.organicmaps.bookmarks.Holders.GeneralViewHolder
 import app.organicmaps.bookmarks.Holders.HeaderViewHolder
 import app.organicmaps.sdk.bookmarks.data.BookmarkCategory
 import app.organicmaps.sdk.bookmarks.data.BookmarkManager
+import kotlin.math.abs
 
 class BookmarkCategoriesAdapter(
     categories: List<BookmarkCategory>,
     private val onCategoryClick: (BookmarkCategory) -> Unit,
     private val onCategoryMenuClick: (BookmarkCategory) -> Unit,
+    private val onCategoryStartDrag: (RecyclerView.ViewHolder) -> Unit,
     private val categoryListCallback: CategoryListCallback,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
@@ -50,6 +52,31 @@ class BookmarkCategoriesAdapter(
         notifyDataSetChanged()
     }
 
+    fun isCategoryPosition(adapterPosition: Int): Boolean =
+        adapterPosition in HEADER_COUNT until (HEADER_COUNT + categoryCount)
+
+    fun toCategoryIndex(adapterPosition: Int): Int = adapterPosition - HEADER_COUNT
+
+    fun onItemMove(fromAdapterPos: Int, toAdapterPos: Int): Boolean {
+        if (!isCategoryPosition(fromAdapterPos) || !isCategoryPosition(toAdapterPos)) {
+            return false
+        }
+        val fromIndex = toCategoryIndex(fromAdapterPos)
+        val toIndex = toCategoryIndex(toAdapterPos)
+        if (fromIndex == toIndex) return false
+
+        val mutable = bookmarkCategories.toMutableList()
+        val movedItem = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, movedItem)
+        bookmarkCategories = mutable
+
+        notifyItemMoved(fromAdapterPos, toAdapterPos)
+        val start = minOf(fromAdapterPos, toAdapterPos)
+        val count = abs(fromAdapterPos - toAdapterPos) + 1
+        notifyItemRangeChanged(start, count)
+        return true
+    }
+
     private fun rowTypeAt(position: Int): RowType = when {
         position < HEADER_COUNT -> RowType.HEADER
         position < HEADER_COUNT + categoryCount -> RowType.CATEGORY
@@ -76,6 +103,10 @@ class BookmarkCategoriesAdapter(
                     }
                     holder.setVisibilityListener { holder.entity.toggleVisibility() }
                     holder.setMoreButtonClickListener { onCategoryMenuClick(holder.entity) }
+                    holder.setMoreButtonLongClickListener {
+                        onCategoryStartDrag(holder)
+                        true
+                    }
                 }
             }
 
