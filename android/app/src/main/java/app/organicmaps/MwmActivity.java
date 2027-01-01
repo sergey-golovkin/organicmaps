@@ -636,16 +636,17 @@ public class MwmActivity extends BaseMwmFragmentActivity
     // Global listener on the activity's semantic root, so insets are captured regardless
     // of which overlay views happen to be present at dispatch time.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.coordinator), (view, windowInsets) -> {
-      final int trackRecorderOffset =
-          TrackRecorder.nativeIsTrackRecordingEnabled() ? dimen(this, R.dimen.map_button_size) : 0;
+      final int trackRecorderOffset = dimen(this, R.dimen.map_button_size);
       final Insets systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+      final Insets safeDrawing =
+          windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
       // Drive nav-bar height from the AndroidX visibility signal — pre-R FLAG_FULLSCREEN
       // hides only the status bar, so inferring from app state misreports the nav bar.
       mNavBarHeight = windowInsets.isVisible(WindowInsetsCompat.Type.navigationBars()) ? systemBars.bottom : 0;
-      // For the first loading, set compass top margin to status bar size
-      // The top inset will be then be updated by the routing controller
+      // For the first loading, set compass top margin below the track recording button
+      // The exact position will be updated by onTopRightButtonBoundsChanged once buttons lay out
       if (mCurrentWindowInsets == null)
-        updateCompassOffset(trackRecorderOffset + systemBars.top, systemBars.right);
+        updateCompassOffset(trackRecorderOffset + safeDrawing.top, safeDrawing.right);
       refreshLightStatusBar();
       updateBottomWidgetsOffset(systemBars.left);
       mCurrentWindowInsets = windowInsets;
@@ -847,6 +848,13 @@ public class MwmActivity extends BaseMwmFragmentActivity
     forceCloseSearchFragment();
   }
 
+  @Override
+  public void onTopRightButtonBoundsChanged(int rightInsetPx, int bottomPx)
+  {
+    final int padding = dimen(this, R.dimen.nav_frame_padding);
+    updateCompassOffset(Math.max(0, bottomPx - padding), Math.max(0, rightInsetPx - padding));
+  }
+
   private void cancelNavigationSearch()
   {
     mMapButtonsViewModel.setSearchOption(null);
@@ -877,6 +885,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     }
     case help -> showHelp();
     case trackRecordingStatus -> toggleTrackRecordingPP();
+    case startTrackRecording -> confirmStartTrackRecording();
     }
   }
 
@@ -1408,6 +1417,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     ThemeSwitcher.INSTANCE.synchronizeMapStyle(this, mMapController.isRenderingActive());
     cancelNavigationSearch();
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.regular);
+    mMapButtonsViewModel.setTopButtonsMarginTop(dimen(this, R.dimen.nav_frame_padding));
     refreshLightStatusBar();
     Utils.keepScreenOn(Config.isKeepScreenOnEnabled(), getWindow());
   }
@@ -1483,7 +1493,10 @@ public class MwmActivity extends BaseMwmFragmentActivity
     ThemeSwitcher.INSTANCE.synchronizeMapStyle(this, mMapController.isRenderingActive());
     // Route edits while planning land here too. The routing state is already PREPARE, hence the layout check.
     if (mMapButtonsViewModel.getLayoutMode().getValue() == MapButtonsController.LayoutMode.navigation)
+    {
       cancelNavigationSearch();
+      mMapButtonsViewModel.setTopButtonsMarginTop(dimen(this, R.dimen.nav_frame_padding));
+    }
     else
       mMapButtonsViewModel.setSearchOption(null);
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.planning);
@@ -2168,22 +2181,11 @@ public class MwmActivity extends BaseMwmFragmentActivity
 
   private void showTrackRecordingUi()
   {
-    if (mCurrentWindowInsets != null)
-    {
-      final int offset = mCurrentWindowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).top;
-      updateCompassOffset(offset + dimen(this, R.dimen.map_button_size));
-    }
     mMapButtonsViewModel.setTrackRecorderState(true);
   }
 
   private void stopTrackRecording()
   {
-    if (mCurrentWindowInsets != null)
-    {
-      final int offsetY = mCurrentWindowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).top;
-      final int offsetX = mCurrentWindowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).right;
-      updateCompassOffset(offsetY, offsetX);
-    }
     // Reset the state before stopping the service: its observer re-enters this method while the state is on.
     mMapButtonsViewModel.setTrackRecorderState(false);
     TrackRecordingService.stopService(getApplicationContext());
@@ -2199,12 +2201,23 @@ public class MwmActivity extends BaseMwmFragmentActivity
     return saved;
   }
 
+  private void confirmStartTrackRecording()
+  {
+    dismissAlertDialog();
+    mAlertDialog = new MaterialAlertDialogBuilder(this, R.style.MwmTheme_AlertDialog)
+                       .setMessage(R.string.start_track_recording_confirmation)
+                       .setPositiveButton(R.string.yes, (dialog, which) -> startTrackRecording())
+                       .setNegativeButton(R.string.no, null)
+                       .setOnDismissListener(dialog -> mAlertDialog = null)
+                       .show();
+  }
+
   private void onTrackRecordingOptionSelected()
   {
     if (TrackRecorder.nativeIsTrackRecordingEnabled())
       toggleTrackRecordingPP();
     else
-      startTrackRecording();
+      confirmStartTrackRecording();
   }
 
   @Override
