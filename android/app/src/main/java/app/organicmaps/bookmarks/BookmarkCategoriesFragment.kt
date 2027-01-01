@@ -75,6 +75,7 @@ class BookmarkCategoriesFragment :
         override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
             super.clearView(recyclerView, viewHolder)
             viewHolder.itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120).start()
+            recyclerView.invalidateItemDecorations()
 
             val toCategoryIndex = adapter.toCategoryIndex(viewHolder.bindingAdapterPosition)
             if (dragFromCategoryIndex != RecyclerView.NO_POSITION &&

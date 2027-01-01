@@ -71,9 +71,10 @@ class BookmarkCategoriesAdapter(
         bookmarkCategories = mutable
 
         notifyItemMoved(fromAdapterPos, toAdapterPos)
+        // Передаем payload, чтобы DefaultItemAnimator не пересоздавал ViewHolder и не обрывал drag.
         val start = minOf(fromAdapterPos, toAdapterPos)
         val count = abs(fromAdapterPos - toAdapterPos) + 1
-        notifyItemRangeChanged(start, count)
+        notifyItemRangeChanged(start, count, PAYLOAD_CARD_POSITION)
         return true
     }
 
@@ -123,6 +124,15 @@ class BookmarkCategoriesAdapter(
         }
     }
 
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_CARD_POSITION) && holder is CategoryViewHolder) {
+            val index = position - HEADER_COUNT
+            holder.bindCardPosition(index == 0, index == categoryCount - 1)
+            return
+        }
+        super.onBindViewHolder(holder, position, payloads)
+    }
+
     private fun HeaderViewHolder.bindHeader() {
         setAction(massOperationAction, BookmarkManager.INSTANCE.areAllCategoriesInvisible())
         text.setText(R.string.bookmark_lists)
@@ -150,5 +160,6 @@ class BookmarkCategoriesAdapter(
 
     private companion object {
         const val HEADER_COUNT = 1
+        const val PAYLOAD_CARD_POSITION = "card_position"
     }
 }
