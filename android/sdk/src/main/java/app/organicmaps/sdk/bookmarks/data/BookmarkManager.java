@@ -346,6 +346,11 @@ public enum BookmarkManager {
     return nativeCreateCategory(name);
   }
 
+  public long cloneBookmarkCategory(long catId, @NonNull String newName)
+  {
+    return nativeCloneBookmarkCategory(catId, newName);
+  }
+
   public void showBookmarkOnMap(long bmkId)
   {
     nativeShowBookmarkOnMap(bmkId);
@@ -690,6 +695,10 @@ public enum BookmarkManager {
    */
   private native long nativeCreateCategory(@NonNull String name);
 
+  /**
+   * @return cloned category Id
+   */
+  private native long nativeCloneBookmarkCategory(long catId, @NonNull String newName);
   private native void nativeShowBookmarkOnMap(long bmkId);
 
   private native void nativeShowBookmarkCategoryOnMap(long catId);

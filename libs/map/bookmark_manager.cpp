@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -296,6 +297,11 @@ std::vector<decltype(T::m_id)> CollectIds(std::vector<T> const & items)
   for (auto const & item : items)
     ids.push_back(item.m_id);
   return ids;
+}
+
+void StripSyncProperties(kml::Properties & properties)
+{
+  std::erase_if(properties, [](auto const & kv) { return kv.first.starts_with("sync"); });
 }
 }  // namespace
 
@@ -1631,29 +1637,7 @@ void BookmarkManager::SortByType(std::vector<SortBookmarkData> const & bookmarks
   }
 }
 
-void BookmarkManager::SortByName(std::vector<SortBookmarkData> const & bookmarksForSort,
-                                 platform::StringCollator const & collator, SortedBlocksCollection & sortedBlocks)
-{
-  std::vector<SortBookmarkData const *> sortedMarks;
-  sortedMarks.reserve(bookmarksForSort.size());
-  for (auto const & mark : bookmarksForSort)
-    sortedMarks.push_back(&mark);
-
-  std::stable_sort(sortedMarks.begin(), sortedMarks.end(),
-                   [&collator](SortBookmarkData const * lhs, SortBookmarkData const * rhs)
-  { return collator.Less(lhs->m_name, rhs->m_name); });
-
-  // Put all bookmarks into one block
-  SortedBlock bookmarkBlock;
-  bookmarkBlock.m_blockName = GetBookmarksSortedBlockName();
-  for (auto mark : sortedMarks)
-    bookmarkBlock.m_markIds.push_back(mark->m_id);
-  if (!bookmarkBlock.m_markIds.empty())
-    sortedBlocks.push_back(std::move(bookmarkBlock));
-}
-
-void BookmarkManager::GetSortedCategoryImpl(SortParams const & params,
-                                            std::vector<SortBookmarkData> const & bookmarksForSort,
+void BookmarkManager::GetSortedCategoryImpl(SortParams const & params, std::vector<SortBookmarkData> & bookmarksForSort,
                                             std::vector<SortTrackData> & tracksForSort,
                                             std::vector<SortAreaData> & areasForSort,
                                             SortedBlocksCollection & sortedBlocks)
@@ -1672,13 +1656,17 @@ void BookmarkManager::GetSortedCategoryImpl(SortParams const & params,
   case SortingType::ByType: SortByType(bookmarksForSort, sortedBlocks); break;
   case SortingType::ByName:
   {
-    auto const collator =
-        platform::CreateStringCollator(params.m_locale.empty() ? languages::GetCurrentOrig() : params.m_locale);
+    platform::StringCollator const collator(params.m_locale.empty() ? languages::GetCurrentUiLocale()
+                                                                    : params.m_locale);
     auto const unnamedLast = [&collator](std::string const & lhs, std::string const & rhs)
-    { return !lhs.empty() && (rhs.empty() || collator->Less(lhs, rhs)); };
+    { return !lhs.empty() && (rhs.empty() || collator(lhs, rhs)); };
     std::ranges::stable_sort(tracksForSort, unnamedLast, &SortTrackData::m_name);
     std::ranges::stable_sort(areasForSort, unnamedLast, &SortAreaData::m_name);
-    SortByName(bookmarksForSort, *collator, sortedBlocks);
+    if (!bookmarksForSort.empty())
+    {
+      std::ranges::stable_sort(bookmarksForSort, std::cref(collator), &SortBookmarkData::m_name);
+      sortedBlocks.push_back({GetBookmarksSortedBlockName(), CollectIds(bookmarksForSort), {}});
+    }
     break;
   }
   default: UNREACHABLE();
@@ -2878,6 +2866,85 @@ kml::MarkGroupId BookmarkManager::CreateBookmarkCategory(std::string const & nam
   m_changesTracker.OnAddGroup(groupId);
   NotifyBookmarksChanged();
   return groupId;
+}
+
+kml::MarkGroupId BookmarkManager::CloneBookmarkCategory(kml::MarkGroupId srcGroupId, std::string const & newName)
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+
+  auto const * srcCategory = GetBmCategorySafe(srcGroupId);
+  if (srcCategory == nullptr)
+    return kml::kInvalidMarkGroupId;
+
+  auto const now = kml::TimestampClock::now();
+
+  kml::CategoryData catData = srcCategory->GetCategoryData();
+  catData.m_id = UserMarkIdStorage::Instance().GetNextCategoryId();
+  catData.m_name.clear();
+  kml::SetDefaultStr(catData.m_name, newName);
+  catData.m_lastModified = now;
+  StripSyncProperties(catData.m_properties);
+
+  auto editSession = GetEditSession();
+
+  auto const dstGroupId = CreateBookmarkCategory(std::move(catData), srcCategory->IsAutoSaveEnabled());
+  auto * dstCategory = GetBmCategory(dstGroupId);
+
+  for (auto const markId : srcCategory->GetUserMarks())
+  {
+    auto const * srcBm = GetBookmark(markId);
+    if (srcBm == nullptr)
+      continue;
+
+    kml::BookmarkData bmData = srcBm->GetData();
+    bmData.m_id = kml::kInvalidMarkId;
+    bmData.m_timestamp = now;
+    StripSyncProperties(bmData.m_properties);
+
+    auto * dstBm = CreateBookmark(std::move(bmData));
+    dstBm->Attach(dstGroupId);
+    dstCategory->AttachUserMark(dstBm->GetId());
+    m_changesTracker.OnAttachBookmark(dstBm->GetId(), dstGroupId);
+  }
+
+  for (auto const trackId : srcCategory->GetUserLines())
+  {
+    auto const * srcTrack = GetTrack(trackId);
+    if (srcTrack == nullptr)
+      continue;
+
+    kml::TrackData trackData = srcTrack->GetData();
+    trackData.m_id = UserMarkIdStorage::Instance().GetNextTrackId();
+    trackData.m_timestamp = now;
+    StripSyncProperties(trackData.m_properties);
+
+    auto * dstTrack = CreateTrack(std::move(trackData));
+    dstTrack->Attach(dstGroupId);
+    dstCategory->AttachTrack(dstTrack->GetId());
+  }
+
+  for (auto const areaId : srcCategory->GetUserAreas())
+  {
+    auto const * srcArea = GetArea(areaId);
+    if (srcArea == nullptr)
+      continue;
+
+    kml::AreaData areaData = *srcArea;
+    auto const dstAreaId = ++m_lastAreaId;
+    areaData.m_id = dstAreaId;
+    areaData.m_timestamp = now;
+    StripSyncProperties(areaData.m_properties);
+
+    m_areas.emplace(dstAreaId, AreaEntry{std::move(areaData), dstGroupId});
+    dstCategory->AttachArea(dstAreaId);
+    m_changesTracker.OnAddArea(dstAreaId);
+  }
+
+  UpdateTrackMarksVisibility(dstGroupId);
+  if (dstCategory->IsEmpty() && dstCategory->IsAutoSaveEnabled())
+    SaveBookmarkCategory(dstGroupId);
+  NotifyBookmarksChanged();
+  return dstGroupId;
 }
 
 void BookmarkManager::UpdateBookmarkCategory(kml::MarkGroupId groupId, kml::CategoryData && data, bool autoSave)

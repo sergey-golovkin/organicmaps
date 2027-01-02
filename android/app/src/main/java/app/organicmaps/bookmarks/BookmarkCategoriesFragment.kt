@@ -44,6 +44,7 @@ class BookmarkCategoriesFragment :
     MenuBottomSheetFragment.MenuBottomSheetInterface {
 
     private var selectedCategory: BookmarkCategory? = null
+    private var isCloningCategory: Boolean = false
 
     private var importDialog: Dialog? = null
 
@@ -124,9 +125,15 @@ class BookmarkCategoriesFragment :
         super.onCreate(savedInstanceState)
         savedInstanceState?.let {
             selectedCategory = Utils.getParcelable(it, EXTRA_SELECTED_CATEGORY, BookmarkCategory::class.java)
+            isCloningCategory = it.getBoolean(EXTRA_IS_CLONING_CATEGORY, false)
         }
-        (childFragmentManager.findFragmentByTag(EditTextDialogFragment.TAG) as EditTextDialogFragment?)
-            ?.setupNewListDialog()
+        (childFragmentManager.findFragmentByTag(EditTextDialogFragment.TAG) as EditTextDialogFragment?)?.let { dialog ->
+            if (isCloningCategory && selectedCategory != null) {
+                dialog.setupCloneListDialog()
+            } else {
+                dialog.setupNewListDialog()
+            }
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -156,6 +163,7 @@ class BookmarkCategoriesFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         selectedCategory?.let { outState.putParcelable(EXTRA_SELECTED_CATEGORY, it) }
+        outState.putBoolean(EXTRA_IS_CLONING_CATEGORY, isCloningCategory)
     }
 
     private fun openCategory(category: BookmarkCategory) {
@@ -173,6 +181,7 @@ class BookmarkCategoriesFragment :
         val category = requireSelectedCategory()
         return ArrayList<MenuBottomSheetItem>().apply {
             add(MenuBottomSheetItem(R.string.edit, R.drawable.ic_settings) { onSettingsActionSelected(category) })
+            add(MenuBottomSheetItem(R.string.save_as, R.drawable.ic_add_list) { onSaveAsActionSelected(category) })
             add(
                 MenuBottomSheetItem(
                     if (category.isVisible) R.string.hide else R.string.show,
@@ -192,6 +201,7 @@ class BookmarkCategoriesFragment :
     }
 
     override fun onAddButtonClick() {
+        isCloningCategory = false
         EditTextDialogFragment
             .show(
                 getString(R.string.bookmarks_create_new_group),
@@ -204,9 +214,39 @@ class BookmarkCategoriesFragment :
             ).setupNewListDialog()
     }
 
+    private fun onSaveAsActionSelected(category: BookmarkCategory) {
+        selectedCategory = category
+        isCloningCategory = true
+        val initialName = buildCloneDefaultName(category.name)
+        EditTextDialogFragment
+            .show(
+                getString(R.string.save_as),
+                initialName,
+                getString(R.string.bookmark_set_name),
+                getString(R.string.save),
+                getString(R.string.cancel),
+                CategoryValidator.MAX_NAME_LENGTH,
+                this,
+            ).setupCloneListDialog()
+    }
+
+    private fun buildCloneDefaultName(sourceName: String): String {
+        val suffix = " (copy)"
+        val candidate = "$sourceName$suffix"
+        return if (candidate.length <= CategoryValidator.MAX_NAME_LENGTH) candidate else sourceName
+    }
+
     private fun EditTextDialogFragment.setupNewListDialog() {
         setValidator(CategoryValidator())
         setTextSaveListener { BookmarkManager.INSTANCE.createCategory(it) }
+    }
+
+    private fun EditTextDialogFragment.setupCloneListDialog() {
+        setValidator(CategoryValidator())
+        setTextSaveListener { newName ->
+            isCloningCategory = false
+            BookmarkManager.INSTANCE.cloneBookmarkCategory(requireSelectedCategory().id, newName)
+        }
     }
 
     override fun onImportButtonClick() {
@@ -301,5 +341,6 @@ class BookmarkCategoriesFragment :
         val TAG: String = BookmarkCategoriesFragment::class.java.simpleName
         const val BOOKMARKS_CATEGORIES_MENU_ID = "BOOKMARKS_CATEGORIES_BOTTOM_SHEET"
         const val EXTRA_SELECTED_CATEGORY = "selected_category"
+        const val EXTRA_IS_CLONING_CATEGORY = "is_cloning_category"
     }
 }
